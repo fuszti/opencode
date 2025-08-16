@@ -20,6 +20,8 @@ import { callTui, TuiRoute } from "./tui"
 import { Permission } from "../permission"
 import { lazy } from "../util/lazy"
 import { Agent } from "../agent/agent"
+import { Project } from "../project/project"
+import { ProjectFileSystem } from "../project/filesystem"
 
 const ERRORS = {
   400: {
@@ -961,6 +963,445 @@ export namespace Server {
         async (c) => {
           const modes = await Agent.list()
           return c.json(modes)
+        },
+      )
+      .post(
+        "/projects",
+        describeRoute({
+          description: "Create a new project",
+          operationId: "project.create",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully created project",
+              content: {
+                "application/json": {
+                  schema: resolver(Project.Info),
+                },
+              },
+            },
+          },
+        }),
+        zValidator("json", Project.CreateInput),
+        async (c) => {
+          const input = c.req.valid("json")
+          const project = await Project.create(input)
+          return c.json(project)
+        },
+      )
+      .get(
+        "/projects",
+        describeRoute({
+          description: "List user's projects",
+          operationId: "project.list",
+          responses: {
+            200: {
+              description: "List of projects",
+              content: {
+                "application/json": {
+                  schema: resolver(Project.Info.array()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { userId } = c.req.valid("query")
+          const projects = await Project.list(userId)
+          return c.json(projects)
+        },
+      )
+      .get(
+        "/projects/:id",
+        describeRoute({
+          description: "Get project details",
+          operationId: "project.get",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Project details",
+              content: {
+                "application/json": {
+                  schema: resolver(Project.Info),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          const project = await Project.validateAccess(userId, id)
+          return c.json(project)
+        },
+      )
+      .patch(
+        "/projects/:id",
+        describeRoute({
+          description: "Update project",
+          operationId: "project.update",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully updated project",
+              content: {
+                "application/json": {
+                  schema: resolver(Project.Info),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        zValidator("json", Project.UpdateInput),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          const input = c.req.valid("json")
+          const project = await Project.update(userId, id, input)
+          return c.json(project)
+        },
+      )
+      .delete(
+        "/projects/:id",
+        describeRoute({
+          description: "Delete project",
+          operationId: "project.delete",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully deleted project",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          await Project.remove(userId, id)
+          return c.json(true)
+        },
+      )
+      .get(
+        "/projects/:id/files",
+        describeRoute({
+          description: "List files in project",
+          operationId: "project.files.list",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "List of files and directories",
+              content: {
+                "application/json": {
+                  schema: resolver(ProjectFileSystem.FileNode.array()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+            path: z.string().optional(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId, path } = c.req.valid("query")
+          const fs = await ProjectFileSystem.create(userId, id)
+          const files = await fs.listFiles(path || "")
+          return c.json(files)
+        },
+      )
+      .get(
+        "/projects/:id/files/content",
+        describeRoute({
+          description: "Get file content",
+          operationId: "project.files.read",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "File content",
+              content: {
+                "application/json": {
+                  schema: resolver(z.object({ content: z.string() })),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+            path: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId, path } = c.req.valid("query")
+          const fs = await ProjectFileSystem.create(userId, id)
+          const content = await fs.readFile(path)
+          return c.json({ content })
+        },
+      )
+      .post(
+        "/projects/:id/files",
+        describeRoute({
+          description: "Create new file",
+          operationId: "project.files.create",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully created file",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        zValidator("json", ProjectFileSystem.CreateFileInput),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          const input = c.req.valid("json")
+          const fs = await ProjectFileSystem.create(userId, id)
+          await fs.writeFile(input)
+          return c.json(true)
+        },
+      )
+      .put(
+        "/projects/:id/files",
+        describeRoute({
+          description: "Update file content",
+          operationId: "project.files.update",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully updated file",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        zValidator("json", ProjectFileSystem.UpdateFileInput),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          const input = c.req.valid("json")
+          const fs = await ProjectFileSystem.create(userId, id)
+          await fs.writeFile(input)
+          return c.json(true)
+        },
+      )
+      .delete(
+        "/projects/:id/files",
+        describeRoute({
+          description: "Delete file or directory",
+          operationId: "project.files.delete",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully deleted file",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+            path: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId, path } = c.req.valid("query")
+          const fs = await ProjectFileSystem.create(userId, id)
+          await fs.deleteFile(path)
+          return c.json(true)
+        },
+      )
+      .post(
+        "/projects/:id/directories",
+        describeRoute({
+          description: "Create new directory",
+          operationId: "project.directories.create",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully created directory",
+              content: {
+                "application/json": {
+                  schema: resolver(z.boolean()),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        zValidator(
+          "json",
+          z.object({
+            path: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          const { path } = c.req.valid("json")
+          const fs = await ProjectFileSystem.create(userId, id)
+          await fs.createDirectory(path)
+          return c.json(true)
+        },
+      )
+      .post(
+        "/projects/:id/sessions",
+        describeRoute({
+          description: "Create opencode session for project",
+          operationId: "project.session.create",
+          responses: {
+            ...ERRORS,
+            200: {
+              description: "Successfully created session for project",
+              content: {
+                "application/json": {
+                  schema: resolver(Session.Info),
+                },
+              },
+            },
+          },
+        }),
+        zValidator(
+          "param",
+          z.object({
+            id: z.string(),
+          }),
+        ),
+        zValidator(
+          "query",
+          z.object({
+            userId: z.string(),
+          }),
+        ),
+        async (c) => {
+          const { id } = c.req.valid("param")
+          const { userId } = c.req.valid("query")
+          
+          // Validate project access
+          const project = await Project.validateAccess(userId, id)
+          
+          // Create session with project workspace context
+          const session = await Session.createForProject(project)
+          return c.json(session)
         },
       )
       .post(

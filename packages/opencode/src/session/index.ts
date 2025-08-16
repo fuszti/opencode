@@ -45,6 +45,8 @@ import { Agent } from "../agent/agent"
 import { Permission } from "../permission"
 import { Wildcard } from "../util/wildcard"
 import { ulid } from "ulid"
+import type { Project } from "../project/project"
+import { ProjectApp } from "../app/project"
 
 export namespace Session {
   const log = Log.create({ service: "session" })
@@ -83,6 +85,13 @@ export namespace Session {
           partID: z.string().optional(),
           snapshot: z.string().optional(),
           diff: z.string().optional(),
+        })
+        .optional(),
+      project: z
+        .object({
+          id: z.string(),
+          userId: z.string(),
+          workspacePath: z.string(),
         })
         .optional(),
     })
@@ -193,6 +202,46 @@ export namespace Session {
     return result
   }
 
+  export async function createForProject(project: Project.Info, parentID?: string) {
+    const result: Info = {
+      id: Identifier.descending("session"),
+      version: Installation.VERSION,
+      parentID,
+      title: `${project.name} - ${createDefaultTitle(!!parentID)}`,
+      time: {
+        created: Date.now(),
+        updated: Date.now(),
+      },
+      project: {
+        id: project.id,
+        userId: project.userId,
+        workspacePath: project.workspacePath,
+      },
+    }
+    log.info("created project session", { 
+      sessionId: result.id, 
+      projectId: project.id,
+      workspacePath: project.workspacePath 
+    })
+    state().sessions.set(result.id, result)
+    await Storage.writeJSON("session/info/" + result.id, result)
+    const cfg = await Config.get()
+    if (!result.parentID && (Flag.OPENCODE_AUTO_SHARE || cfg.share === "auto"))
+      share(result.id)
+        .then((share) => {
+          update(result.id, (draft) => {
+            draft.share = share
+          })
+        })
+        .catch(() => {
+          // Silently ignore sharing errors during session creation
+        })
+    Bus.publish(Event.Updated, {
+      info: result,
+    })
+    return result
+  }
+
   export async function get(id: string) {
     const result = state().sessions.get(id)
     if (result) {
@@ -201,6 +250,29 @@ export namespace Session {
     const read = await Storage.readJSON<Info>("session/info/" + id)
     state().sessions.set(id, read)
     return read as Info
+  }
+
+  // Execute function within appropriate app context (project or global)
+  async function withAppContext<T>(sessionInfo: Info, fn: () => Promise<T>): Promise<T> {
+    if (sessionInfo.project) {
+      // For project sessions, use project workspace context
+      return ProjectApp.provide(
+        { 
+          project: {
+            id: sessionInfo.project.id,
+            userId: sessionInfo.project.userId,
+            workspacePath: sessionInfo.project.workspacePath,
+            name: "", // Not needed for app context
+            createdAt: 0,
+            updatedAt: 0,
+          }
+        }, 
+        async () => fn()
+      )
+    } else {
+      // For regular sessions, use current working directory
+      return App.provide({ cwd: process.cwd() }, async () => fn())
+    }
   }
 
   export async function getShare(id: string) {
